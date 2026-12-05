@@ -60,6 +60,14 @@ This is the complete source code and the build instructions for the official alt
 3. Open project via **[Android Studio](https://developer.android.com/studio/)** or build manually from the command line: `./gradlew assembleLatestDebug`
 4. If build fails, follow the instructions provided in the error message.
 
+#### Android TV remote preview
+
+On Android TV, the D-pad moves an on-screen pointer over Telegram X's touch UI. OK taps; hold OK for a long press, or hold it while moving the pointer to drag. Hold Up or Down at a screen edge to scroll views that support mouse-wheel input. Back behaves normally. When the on-screen keyboard opens, it handles its own navigation. Phones do not enable the pointer.
+
+Use the universal debug build for ARM32 (`armeabi-v7a`) TVs. To keep the official APK installed alongside a locally signed build, use a different application ID; a debug APK cannot update the official APK in place.
+
+TV smoke test: launch from the TV home screen, open a conversation with the D-pad and OK, scroll, open the composer and navigate the keyboard, then return to the chat list with Back. Verify that the pointer disappears when another window takes focus.
+
 #### Publishing
 
 1. [Obtain Telegram API credentials](https://core.telegram.org/api/obtaining_api_id)

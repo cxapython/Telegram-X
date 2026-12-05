@@ -24,6 +24,7 @@ import android.os.Looper;
 import android.util.TypedValue;
 import android.view.Choreographer;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
@@ -100,6 +101,7 @@ import org.thunderdog.challegram.ui.WaitForPremiumController;
 import org.thunderdog.challegram.unsorted.Passcode;
 import org.thunderdog.challegram.unsorted.Settings;
 import org.thunderdog.challegram.util.Crash;
+import org.thunderdog.challegram.util.TvRemotePointer;
 import org.thunderdog.challegram.widget.GearView;
 import org.thunderdog.challegram.widget.NoScrollTextView;
 import org.thunderdog.challegram.widget.PopupLayout;
@@ -128,6 +130,7 @@ public class MainActivity extends BaseActivity implements GlobalAccountListener,
   private TdlibAccount account;
 
   private Handler handler;
+  private TvRemotePointer tvRemotePointer;
 
   @Override
   public void onCreate (Bundle savedInstanceState) {
@@ -135,6 +138,9 @@ public class MainActivity extends BaseActivity implements GlobalAccountListener,
 
     Log.i("MainActivity.onCreate");
 
+    if (TvRemotePointer.isTelevision(this)) {
+      tvRemotePointer = new TvRemotePointer(this);
+    }
     handler = new Handler(Looper.getMainLooper());
 
     addPasscodeListener((context, isShowing) -> {
@@ -1740,7 +1746,32 @@ public class MainActivity extends BaseActivity implements GlobalAccountListener,
   }
 
   @Override
+  public boolean dispatchKeyEvent (KeyEvent event) {
+    return (tvRemotePointer != null && tvRemotePointer.dispatchKeyEvent(event, isKeyboardVisible()))
+      || super.dispatchKeyEvent(event);
+  }
+
+  @Override
+  public void onWindowFocusChanged (boolean hasFocus) {
+    super.onWindowFocusChanged(hasFocus);
+    if (!hasFocus && tvRemotePointer != null) {
+      tvRemotePointer.reset();
+    }
+  }
+
+  @Override
+  public void onKeyboardStateChanged (boolean visible) {
+    super.onKeyboardStateChanged(visible);
+    if (visible && tvRemotePointer != null) {
+      tvRemotePointer.hide();
+    }
+  }
+
+  @Override
   public void onPause () {
+    if (tvRemotePointer != null) {
+      tvRemotePointer.reset();
+    }
     super.onPause();
     Log.i("MainActivity.onPause");
     /*if (BuildConfig.DEBUG && Settings.instance().getNewSetting(Settings.SETTING_FLAG_FOREGROUND_SERVICE_ENABLED)) {

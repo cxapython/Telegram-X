@@ -36,6 +36,12 @@
   <uses-feature
     android:name="android.hardware.bluetooth"
     android:required="false" />
+  <uses-feature
+    android:name="android.hardware.touchscreen"
+    android:required="false" />
+  <uses-feature
+    android:name="android.software.leanback"
+    android:required="false" />
 
   <supports-screens
     android:anyDensity="true"
@@ -124,6 +130,7 @@
   <application
     android:name="org.thunderdog.challegram.BaseApplication"
     android:allowBackup="false"
+    android:banner="@drawable/tv_launcher_banner"
     android:fullBackupContent="false"
     android:dataExtractionRules="@xml/data_extraction_rules"
     android:hardwareAccelerated="true"
@@ -374,6 +381,10 @@
       <intent-filter android:label="@string/AppName">
         <action android:name="android.intent.action.MAIN" />
         <category android:name="android.intent.category.LAUNCHER" />
+      </intent-filter>
+      <intent-filter android:label="@string/AppName">
+        <action android:name="android.intent.action.MAIN" />
+        <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
       </intent-filter>
       <intent-filter>
         <action android:name="android.intent.action.MAIN" />
