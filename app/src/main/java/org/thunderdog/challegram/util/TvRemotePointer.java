@@ -24,14 +24,19 @@ import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 
+import org.thunderdog.challegram.BaseActivity;
+
 import java.util.HashSet;
 import java.util.Set;
 
-/** A TV-only pointer for the touch-driven UI, including views without focusable children. */
+/** TV remote input, with focus navigation and a pointer for touch-only controls. */
 public final class TvRemotePointer {
   private final Activity activity;
   private final Set<Long> capturedKeys = new HashSet<>();
   private final Cursor cursor;
+  private final TvFocusNavigator focus;
+  private boolean pointerMode;
+  private Long focusPressKey;
 
   private View decor;
   private float x, y;
@@ -42,6 +47,7 @@ public final class TvRemotePointer {
   public TvRemotePointer (Activity activity) {
     this.activity = activity;
     cursor = new Cursor(activity.getResources().getDisplayMetrics().density);
+    focus = activity instanceof BaseActivity ? new TvFocusNavigator((BaseActivity) activity) : null;
   }
 
   public static boolean isTelevision (Activity activity) {
@@ -56,7 +62,10 @@ public final class TvRemotePointer {
       if (!capturedKeys.remove(key)) {
         return false;
       }
-      if (pressKey != null && pressKey == key) {
+      if (focusPressKey != null && focusPressKey == key) {
+        focusPressKey = null;
+        focus.release(!keyboardVisible && !event.isCanceled());
+      } else if (pressKey != null && pressKey == key) {
         finishPress(event.isCanceled() ? MotionEvent.ACTION_CANCEL : MotionEvent.ACTION_UP);
       }
       return true;
@@ -64,9 +73,17 @@ public final class TvRemotePointer {
     if (event.getAction() != KeyEvent.ACTION_DOWN) {
       return false;
     }
-    if (code == KeyEvent.KEYCODE_BACK || keyboardVisible) {
+    if (keyboardVisible) {
       hide();
       return capturedKeys.contains(key);
+    }
+    if (code == KeyEvent.KEYCODE_BACK) {
+      hidePointer();
+      if (focusPressKey != null) {
+        focusPressKey = null;
+        focus.release(false);
+      }
+      return false;
     }
 
     int dx = code == KeyEvent.KEYCODE_DPAD_LEFT ? -1 : code == KeyEvent.KEYCODE_DPAD_RIGHT ? 1 : 0;
@@ -74,11 +91,48 @@ public final class TvRemotePointer {
     InputDevice device = event.getDevice();
     boolean confirm = code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_BUTTON_A
       || (code == KeyEvent.KEYCODE_ENTER && device != null && device.getKeyboardType() != InputDevice.KEYBOARD_TYPE_ALPHABETIC);
-    if (!confirm && dx == 0 && dy == 0) {
+    boolean toggle = code == KeyEvent.KEYCODE_MENU && focus != null;
+    if (!confirm && !toggle && dx == 0 && dy == 0) {
       return false;
     }
     if (event.getRepeatCount() != 0 && !capturedKeys.contains(key)) {
       return false;
+    }
+    if (toggle) {
+      capturedKeys.add(key);
+      if (event.getRepeatCount() == 0) {
+        pointerMode = !pointerMode;
+        hide();
+        if (pointerMode) {
+          show();
+        } else {
+          focus.start(activity.getWindow().getDecorView());
+          focus.hasTarget();
+        }
+      }
+      return true;
+    }
+    if (!pointerMode && focus != null && pressKey == null) {
+      boolean wasActive = focus.isActive();
+      focus.start(activity.getWindow().getDecorView());
+      if (focus.hasTarget()) {
+        hidePointer();
+        capturedKeys.add(key);
+        if (wasActive) {
+          if (!confirm) {
+            focus.move(dx, dy);
+          } else if (event.getRepeatCount() == 0 && focusPressKey == null) {
+            focusPressKey = key;
+            focus.press();
+          }
+        }
+        return true;
+      }
+      // Never send a pointer tap in the middle of an earlier focus-mode OK press.
+      if (confirm && capturedKeys.contains(key)) {
+        return true;
+      }
+      focus.stop();
     }
     if (!show()) {
       return capturedKeys.contains(key);
@@ -105,7 +159,7 @@ public final class TvRemotePointer {
       return false;
     }
     if (decor != view) {
-      hide();
+      hidePointer();
       decor = view;
       x = width / 2f;
       y = height / 2f;
@@ -179,6 +233,14 @@ public final class TvRemotePointer {
   }
 
   public void hide () {
+    focusPressKey = null;
+    if (focus != null) {
+      focus.stop();
+    }
+    hidePointer();
+  }
+
+  private void hidePointer () {
     if (pressKey != null) {
       finishPress(MotionEvent.ACTION_CANCEL);
     }

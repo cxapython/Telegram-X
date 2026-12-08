@@ -62,11 +62,13 @@ This is the complete source code and the build instructions for the official alt
 
 #### Android TV remote preview
 
-On Android TV, the D-pad moves an on-screen pointer over Telegram X's touch UI. OK taps; hold OK for a long press, or hold it while moving the pointer to drag. Hold Up or Down at a screen edge to scroll views that support mouse-wheel input. Back behaves normally. When the on-screen keyboard opens, it handles its own navigation. Phones do not enable the pointer.
+On Android TV, press a D-pad key to show the focus outline, then use the D-pad to move between chat rows, buttons, settings, and other actionable controls. Press OK to activate the outlined control. Press Up or Down at the end of a visible list to scroll it when there is no next on-screen target. Highlighting a text field does not open the keyboard; press OK to edit. The on-screen keyboard handles its own navigation.
+
+Press Menu on the remote to switch between focus and pointer modes. Screens without a focus target also fall back to the pointer. In pointer mode, OK taps; hold OK for a long press, or hold it while moving the pointer to drag. Back behaves normally. Phones do not enable TV remote navigation.
 
 Use the universal debug build for ARM32 (`armeabi-v7a`) TVs. To keep the official APK installed alongside a locally signed build, use a different application ID; a debug APK cannot update the official APK in place.
 
-TV smoke test: launch from the TV home screen, open a conversation with the D-pad and OK, scroll, open the composer and navigate the keyboard, then return to the chat list with Back. Verify that the pointer disappears when another window takes focus.
+TV smoke test: launch from the TV home screen, verify that the outline moves row by row, open a conversation with OK, move to the composer, and verify that the keyboard only opens on OK. Return to the chat list with Back, navigate beyond the visible rows, and open the drawer and Settings. Verify focus stays inside an in-app popup or drawer, the outline disappears when another window takes focus, and Menu switches to the pointer and back.
 
 #### Publishing
 
