@@ -15,8 +15,12 @@ import android.graphics.Color;
 import android.graphics.ColorFilter;
 import android.graphics.Paint;
 import android.graphics.PixelFormat;
+import android.graphics.Point;
 import android.graphics.Rect;
 import android.graphics.drawable.Drawable;
+import android.os.SystemClock;
+import android.view.InputDevice;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewParent;
@@ -29,10 +33,16 @@ import android.widget.ScrollView;
 import androidx.recyclerview.widget.RecyclerView;
 
 import org.thunderdog.challegram.BaseActivity;
+import org.thunderdog.challegram.component.chat.MessageView;
+import org.thunderdog.challegram.component.chat.MessagesHolder;
+import org.thunderdog.challegram.component.chat.MessagesManager;
 import org.thunderdog.challegram.component.dialogs.ChatView;
+import org.thunderdog.challegram.data.TGMessage;
+import org.thunderdog.challegram.data.TvMessageActions;
 import org.thunderdog.challegram.navigation.DrawerController;
 import org.thunderdog.challegram.navigation.NavigationController;
 import org.thunderdog.challegram.navigation.ViewController;
+import org.thunderdog.challegram.v.MessagesRecyclerView;
 import org.thunderdog.challegram.widget.BaseView;
 import org.thunderdog.challegram.widget.PopupLayout;
 
@@ -45,6 +55,7 @@ final class TvFocusNavigator implements ViewTreeObserver.OnPreDrawListener {
   private final ArrayList<Target> targets = new ArrayList<>();
   private final int[] location = new int[2];
   private final Rect frameBounds = new Rect();
+  private final ArrayList<Target> frameRow = new ArrayList<>();
   private View decor;
   private View scope;
   private Target selected;
@@ -78,6 +89,7 @@ final class TvFocusNavigator implements ViewTreeObserver.OnPreDrawListener {
       decor = null;
     }
     targets.clear();
+    frameRow.clear();
     scope = null;
     select(null);
   }
@@ -87,11 +99,20 @@ final class TvFocusNavigator implements ViewTreeObserver.OnPreDrawListener {
   @Override
   public boolean onPreDraw () {
     View root = currentScope();
-    if (root != scope || selected == null || !selected.isCurrent() || !visibleBounds(selected.view, frameBounds)
-        || !isActionable(selected.view, frameBounds)) {
+    if (root != scope || selected == null || !selected.isCurrent()) {
       refresh();
-    } else {
+    } else if (selected.message != null) {
+      // The list and the canvas content can both move between key events.
+      frameRow.clear();
+      collectMessageRow((MessagesRecyclerView) selected.list, (MessageView) selected.view, frameRow);
+      if (!restoreTarget(frameRow)) {
+        refresh();
+      }
+      frameRow.clear();
+    } else if (visibleBounds(selected.view, frameBounds) && isActionable(selected.view, frameBounds)) {
       drawHighlight(frameBounds);
+    } else {
+      refresh();
     }
     return true;
   }
@@ -127,8 +148,11 @@ final class TvFocusNavigator implements ViewTreeObserver.OnPreDrawListener {
       collect(navigation.getHeaderView());
       collect(navigation.getFloatingButton());
     }
+    if (restoreTarget(targets)) {
+      return;
+    }
     for (Target target : targets) {
-      if (target.matches(selected)) {
+      if (target.message != null) {
         select(target);
         return;
       }
@@ -136,8 +160,39 @@ final class TvFocusNavigator implements ViewTreeObserver.OnPreDrawListener {
     select(targets.isEmpty() ? null : targets.get(0));
   }
 
+  private boolean restoreTarget (ArrayList<Target> candidates) {
+    Target sameRow = null;
+    for (Target target : candidates) {
+      if (target.matches(selected)) {
+        select(target);
+        return true;
+      }
+      if (sameRow == null && target.message != null && target.sameRow(selected)) {
+        sameRow = target;
+      }
+    }
+    if (sameRow != null) {
+      select(sameRow); // A link may have just been drawn, clipped, or replaced within the same message.
+      return true;
+    }
+    return false;
+  }
+
   private void collect (View view) {
     if (view == null || !view.isShown() || !view.isEnabled() || view.getAlpha() < .5f || view.getRootView() != decor) {
+      return;
+    }
+    if (view instanceof MessagesRecyclerView) {
+      MessagesRecyclerView list = (MessagesRecyclerView) view;
+      for (int i = 0; i < list.getChildCount(); i++) {
+        View child = list.getChildAt(i);
+        MessageView row = MessagesHolder.findMessageView(child);
+        if (row != null) {
+          collectMessageRow(list, row, targets);
+        } else {
+          collect(child);
+        }
+      }
       return;
     }
     if (view instanceof ViewGroup) {
@@ -157,8 +212,49 @@ final class TvFocusNavigator implements ViewTreeObserver.OnPreDrawListener {
     }
   }
 
+  private void collectMessageRow (MessagesRecyclerView list, MessageView view, ArrayList<Target> out) {
+    TGMessage message = view.getMessage();
+    MessagesManager manager = list.getManager();
+    if (message == null || manager == null) {
+      return;
+    }
+    Rect visible = new Rect();
+    Point origin = new Point();
+    if (!visibleBounds(view, visible, origin)) {
+      return;
+    }
+    Rect viewport = new Rect();
+    Point listOrigin = new Point();
+    if (!list.getGlobalVisibleRect(viewport, listOrigin)
+        || !viewport.intersect(viewport.left, listOrigin.y + manager.getVisibleTop(list),
+          viewport.right, listOrigin.y + manager.getVisibleBottom(list))
+        || !visible.intersect(viewport)
+        || visible.height() < Math.min(view.getHeight() / 2, highlight.minSize)) {
+      return;
+    }
+    Target row = new Target(view, visible, message, null, null, 0, 0, 0);
+    if (!row.isCurrent()) {
+      return;
+    }
+    int first = out.size();
+    Rect local = new Rect(visible);
+    local.offset(-origin.x, -origin.y);
+    TvMessageActions.collect(view, local, (content, action, part, bounds, x, y) -> {
+      Rect global = new Rect(bounds);
+      global.offset(origin.x, origin.y);
+      out.add(new Target(view, global, message, content, action, part, x, y));
+    });
+    if (out.size() == first) {
+      out.add(row); // Plain text participates in scrolling without turning OK into a tap.
+    }
+  }
+
   private boolean visibleBounds (View view, Rect out) {
-    if (decor == null || view.getRootView() != decor || !view.getGlobalVisibleRect(out)
+    return visibleBounds(view, out, null);
+  }
+
+  private boolean visibleBounds (View view, Rect out, Point origin) {
+    if (decor == null || view.getRootView() != decor || !view.getGlobalVisibleRect(out, origin)
         || out.width() < Math.min(view.getWidth() / 2, highlight.minSize)
         || out.height() < Math.min(view.getHeight() / 2, highlight.minSize)) {
       return false;
@@ -194,8 +290,39 @@ final class TvFocusNavigator implements ViewTreeObserver.OnPreDrawListener {
 
   void move (int dx, int dy) {
     Target from = selected;
-    Target next = findNext(from, dx, dy);
-    if (next == null && scroll(from, dx, dy)) {
+    if (from == null) {
+      return;
+    }
+    Target next = null;
+    if (from.message != null && dy != 0) {
+      next = findMessageInDirection(from, dy, from.list);
+      if (next == null && from.list.canScrollVertically(dy)) {
+        int viewport = from.list.getHeight();
+        int step = Math.min(viewport / 3, Math.max(highlight.minSize * 3, from.bounds.height()));
+        from.list.scrollBy(0, dy * Math.max(1, step));
+        refresh();
+        // Prefer the newly exposed rows even when the selected holder was recycled.
+        next = findMessageInDirection(from, dy, from.list);
+        if (next == null) {
+          for (Target candidate : targets) {
+            if (candidate.message != null && candidate.list == from.list
+                && (next == null || dy * candidate.bounds.centerY() > dy * next.bounds.centerY())) {
+              next = candidate;
+            }
+          }
+        }
+        if (next != null) {
+          select(next);
+        }
+        return;
+      }
+    } else if (from.message == null && dy != 0) {
+      next = findMessageInDirection(from, dy, null);
+    }
+    if (next == null) {
+      next = findNext(from, dx, dy);
+    }
+    if (next == null && from.message == null && scroll(from, dx, dy)) {
       refresh();
       if (!from.matches(selected)) {
         return;
@@ -204,21 +331,37 @@ final class TvFocusNavigator implements ViewTreeObserver.OnPreDrawListener {
     }
     if (next != null) {
       select(next);
-      if (next.list != null) {
+      if (next.list != null && next.message == null) {
         next.view.requestRectangleOnScreen(new Rect(0, 0, next.view.getWidth(), next.view.getHeight()), true);
       }
     }
   }
 
-  private Target findNext (Target from, int dx, int dy) {
-    if (from == null) {
-      return null;
+  private Target findMessageInDirection (Target from, int dy, RecyclerView list) {
+    Target result = null;
+    int bestDistance = Integer.MAX_VALUE, bestOffset = Integer.MAX_VALUE;
+    for (Target candidate : targets) {
+      if (candidate.message == null || (list != null && candidate.list != list) || candidate.matches(from)) {
+        continue;
+      }
+      int distance = dy * (candidate.bounds.centerY() - from.bounds.centerY());
+      int offset = Math.abs(candidate.bounds.centerX() - from.bounds.centerX());
+      if (distance > 0 && (distance < bestDistance || (distance == bestDistance && offset < bestOffset))) {
+        bestDistance = distance;
+        bestOffset = offset;
+        result = candidate;
+      }
     }
+    return result;
+  }
+
+  private Target findNext (Target from, int dx, int dy) {
     Rect a = from.bounds;
     double best = Double.POSITIVE_INFINITY;
     Target result = null;
     for (Target candidate : targets) {
-      if (candidate == from || isAncestor(candidate.view, from.view) || isAncestor(from.view, candidate.view)) {
+      if (candidate == from || isAncestor(candidate.view, from.view) || isAncestor(from.view, candidate.view)
+          || (from.message != null && candidate.list == from.list && (dy != 0 || from.item != candidate.item))) {
         continue;
       }
       Rect b = candidate.bounds;
@@ -269,7 +412,11 @@ final class TvFocusNavigator implements ViewTreeObserver.OnPreDrawListener {
       refresh();
       if (activate && target != null && target.matches(selected)) {
         View view = selected.view;
-        if (view instanceof EditText) {
+        if (selected.message != null) {
+          if (selected.action != null) {
+            tapMessageAction(selected);
+          }
+        } else if (view instanceof EditText) {
           // Move into edit mode only on OK, then let the IME own the remote keys.
           if (view.requestFocus()) {
             InputMethodManager keyboard = (InputMethodManager) view.getContext().getSystemService(Context.INPUT_METHOD_SERVICE);
@@ -277,12 +424,44 @@ final class TvFocusNavigator implements ViewTreeObserver.OnPreDrawListener {
               keyboard.showSoftInput(view, InputMethodManager.SHOW_IMPLICIT);
             }
           }
-        } else if ((!view.isClickable() || !view.performClick()) && view instanceof BaseView) {
-          view.getLocationInWindow(location);
-          Rect bounds = selected.bounds;
-          ((BaseView) view).onClickAt(view, bounds.exactCenterX() - location[0], bounds.exactCenterY() - location[1]);
+        } else {
+          if (view instanceof BaseView) {
+            // BaseView's framework click listener can consume performClick() without invoking the row listener.
+            BaseView baseView = (BaseView) view;
+            view.getLocationInWindow(location);
+            Rect bounds = selected.bounds;
+            float x = bounds.exactCenterX() - location[0];
+            float y = bounds.exactCenterY() - location[1];
+            if (baseView.needClickAt(view, x, y)) {
+              baseView.onClickAt(view, x, y);
+              return;
+            }
+          }
+          if (view.isClickable()) {
+            view.performClick();
+          }
         }
       }
+    }
+  }
+
+  private void tapMessageAction (Target target) {
+    target.view.getLocationInWindow(location);
+    float x = location[0] + target.tapX, y = location[1] + target.tapY;
+    long downTime = SystemClock.uptimeMillis();
+    if (dispatchTap(MotionEvent.ACTION_DOWN, downTime, x, y)) {
+      boolean current = target.isCurrent() && currentScope() == scope;
+      dispatchTap(current ? MotionEvent.ACTION_UP : MotionEvent.ACTION_CANCEL, downTime, x, y);
+    }
+  }
+
+  private boolean dispatchTap (int action, long downTime, float x, float y) {
+    MotionEvent event = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), action, x, y, 0);
+    event.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+    try {
+      return activity.dispatchTouchEvent(event);
+    } finally {
+      event.recycle();
     }
   }
 
@@ -306,10 +485,26 @@ final class TvFocusNavigator implements ViewTreeObserver.OnPreDrawListener {
     final int position;
     final long itemId;
     final long chatId;
+    final TGMessage message;
+    final long messageId;
+    final Object content;
+    final Object action;
+    final int part, tapX, tapY;
 
     Target (View view, Rect bounds) {
+      this(view, bounds, null, null, null, 0, 0, 0);
+    }
+
+    Target (View view, Rect bounds, TGMessage message, Object content, Object action, int part, int tapX, int tapY) {
       this.view = view;
       this.bounds = bounds;
+      this.message = message;
+      this.messageId = message != null ? message.getId() : 0;
+      this.content = content;
+      this.action = action;
+      this.part = part;
+      this.tapX = tapX;
+      this.tapY = tapY;
       View child = view;
       while (child.getParent() instanceof View && !(child.getParent() instanceof RecyclerView)) {
         child = (View) child.getParent();
@@ -318,18 +513,25 @@ final class TvFocusNavigator implements ViewTreeObserver.OnPreDrawListener {
       item = child;
       position = list != null ? list.getChildAdapterPosition(item) : RecyclerView.NO_POSITION;
       itemId = list != null ? list.getChildItemId(item) : RecyclerView.NO_ID;
-      chatId = view instanceof ChatView ? ((ChatView) view).getChatId() : 0;
+      chatId = message != null ? message.getChatId() : view instanceof ChatView ? ((ChatView) view).getChatId() : 0;
     }
 
     boolean isCurrent () {
       return (!(view instanceof ChatView) || (chatId != 0 && chatId == ((ChatView) view).getChatId()))
+        && (message == null || (list instanceof MessagesRecyclerView && message == ((MessageView) view).getMessage()
+          && message.getId() == messageId && message.getChatId() == chatId))
         && (list == null || (item.getParent() == list && position != RecyclerView.NO_POSITION
           && position == list.getChildAdapterPosition(item) && itemId == list.getChildItemId(item)));
     }
 
+    boolean sameRow (Target other) {
+      return other != null && view == other.view && list == other.list && chatId == other.chatId
+        && message == other.message && messageId == other.messageId;
+    }
+
     boolean matches (Target other) {
-      return other != null && view == other.view && list == other.list && position == other.position
-        && itemId == other.itemId && chatId == other.chatId && isCurrent();
+      return sameRow(other) && position == other.position && itemId == other.itemId && content == other.content
+        && action == other.action && part == other.part && isCurrent();
     }
   }
 
@@ -351,7 +553,8 @@ final class TvFocusNavigator implements ViewTreeObserver.OnPreDrawListener {
         next.setEmpty();
       } else {
         next.set(bounds);
-        next.inset(Math.round(density * 3), Math.round(density * 3));
+        int inset = Math.round(density * 3);
+        next.inset(Math.min(inset, (next.width() - 1) / 2), Math.min(inset, (next.height() - 1) / 2));
       }
       if (!box.equals(next) || pressed != this.pressed) {
         box.set(next);

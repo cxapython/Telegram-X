@@ -2923,6 +2923,66 @@ public class Text implements Runnable, Emoji.CountLimiter, CounterTextPart, List
     outRect.offset(0, lastStartY);
   }
 
+  public interface TvLinkConsumer {
+    void onLink (TdApi.TextEntity entity, int partIndex, Rect bounds, int x, int y);
+  }
+
+  /** Exposes the same visible URL hit regions that a touch can activate. */
+  public void collectTvLinks (Rect visible, TvLinkConsumer consumer) {
+    if (parts == null || isDestroyed()) {
+      return;
+    }
+    Rect partBounds = new Rect();
+    Rect linkBounds = new Rect();
+    TdApi.TextEntity link = null;
+    int linkIndex = 0, linkLine = -1, linkX = 0, linkY = 0;
+    for (int i = 0; i < parts.size(); i++) {
+      TextPart part = parts.get(i);
+      TextEntity clickable = part.getClickableEntity();
+      if (!(clickable instanceof TextEntityMessage) || isCodeBlock(part.getEntity()) || isUnderFade(i) || needRevealSpoiler(part)) {
+        continue;
+      }
+      TdApi.TextEntity entity = ((TextEntityMessage) clickable).getClickableEntity();
+      if (entity == null || !(entity.type instanceof TdApi.TextEntityTypeUrl || entity.type instanceof TdApi.TextEntityTypeTextUrl)) {
+        continue;
+      }
+      int line = part.getLineIndex();
+      int x;
+      if ((textFlags & FLAG_ALIGN_CENTER) != 0) {
+        int width = getLineWidth(line), center = lastStartX + maxWidth / 2;
+        x = part.makeX(center - width / 2, center + width / 2, 0);
+      } else {
+        x = part.makeX(lastStartX, lastEndX, lastEndXBottomPadding);
+      }
+      int y = lastStartY + part.getY() + getPartVerticalOffset(part);
+      partBounds.set(x, y, x + (int) part.getWidth(), y + getPartHeight(part));
+      if (partBounds.isEmpty() || !partBounds.intersect(visible)) {
+        continue;
+      }
+      x = partBounds.centerX();
+      y = partBounds.centerY();
+      if (findCodeBlockAt(x, y) != null || findTextPart(x, y, lastStartX, lastEndX, lastEndXBottomPadding, lastStartY, true) != i) {
+        continue;
+      }
+      if (link == entity && linkLine == line && partBounds.left <= linkBounds.right + 1 && partBounds.right >= linkBounds.left - 1) {
+        linkBounds.union(partBounds);
+      } else {
+        if (link != null) {
+          consumer.onLink(link, linkIndex, linkBounds, linkX, linkY);
+        }
+        link = entity;
+        linkIndex = i;
+        linkLine = line;
+        linkBounds.set(partBounds);
+        linkX = x;
+        linkY = y;
+      }
+    }
+    if (link != null) {
+      consumer.onLink(link, linkIndex, linkBounds, linkX, linkY);
+    }
+  }
+
   public TextPart getTextPart (int index) {
     return parts.get(index);
   }

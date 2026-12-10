@@ -90,7 +90,10 @@ public final class TvRemotePointer {
     int dy = code == KeyEvent.KEYCODE_DPAD_UP ? -1 : code == KeyEvent.KEYCODE_DPAD_DOWN ? 1 : 0;
     InputDevice device = event.getDevice();
     boolean confirm = code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_BUTTON_A
-      || (code == KeyEvent.KEYCODE_ENTER && device != null && device.getKeyboardType() != InputDevice.KEYBOARD_TYPE_ALPHABETIC);
+      || code == KeyEvent.KEYCODE_BUTTON_SELECT || code == KeyEvent.KEYCODE_NUMPAD_ENTER
+      || (code == KeyEvent.KEYCODE_ENTER && (event.isFromSource(InputDevice.SOURCE_DPAD)
+        || event.isFromSource(InputDevice.SOURCE_GAMEPAD)
+        || (device != null && device.getKeyboardType() != InputDevice.KEYBOARD_TYPE_ALPHABETIC)));
     boolean toggle = code == KeyEvent.KEYCODE_MENU && focus != null;
     if (!confirm && !toggle && dx == 0 && dy == 0) {
       return false;
